@@ -12,4 +12,5 @@
     <string name="no_app_for_link">Nessuna app può aprire questo link.</string>
     <string name="download_started">Download di %1$s…</string>
     <string name="notifications_channel">Notifiche</string>
+    <string name="share_label">Da leggere</string>
 </resources>

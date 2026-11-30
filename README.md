@@ -14,6 +14,8 @@ Bluegleam instance in a native window. It is a twin of [kalban-app](https://gith
   every quarter of an hour (WorkManager), even with the app closed.
 - **Print:** Bluegleam's «File › Print…» (Sheets, the text editor, Boards) hands the document to Android's print
   service, which also saves it as a PDF.
+- **Share:** «Read later» is among the places a link can be shared to, from any app. A small page of the instance
+  saves it (one tap), then the app goes back to where the link came from.
 - Debug builds let the page be inspected (`chrome://inspect`) and driven by the end-to-end tests.
 - Targets Android 17 (API 37). Needs Android 12 (API 31) or later.
 

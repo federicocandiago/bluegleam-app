@@ -57,6 +57,7 @@ class MainActivity : Activity() {
 
     private var backCallback: Any? = null // OnBackInvokedCallback on API 33+
     private var backRegistered = false
+    private var sharing = false // opened by «Share» from another app: only the page that saves the link, then back to it
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -77,11 +78,29 @@ class MainActivity : Activity() {
         if (prefs.getString(PushWorker.KEY_TOKEN, null) != null) PushWorker.schedule(this) // after an update or a reboot too
         val start = prefs.getString(KEY_START, null)
         val savedScope = prefs.getString(KEY_SCOPE, null)
+        val shared = shareUrl(intent, savedScope)
+        sharing = shared != null
         if (start == null || savedScope == null) {
             showSetup()
         } else {
-            showWeb(start, Uri.parse(savedScope), savedInstanceState)
+            showWeb(shared ?: start, Uri.parse(savedScope), if (sharing) null else savedInstanceState)
         }
+    }
+
+    /**
+     * A link shared from another app (ACTION_SEND, text): the page of Read later that saves it, on this Bluegleam.
+     * The text is often «Title https://…»: the page finds the address in it.
+     */
+    private fun shareUrl(intent: Intent?, scope: String?): String? {
+        if (scope == null || intent?.action != Intent.ACTION_SEND) return null
+        val text = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
+        if (text.isEmpty()) return null
+        val title = intent.getStringExtra(Intent.EXTRA_SUBJECT)?.trim().orEmpty()
+        return Uri.parse(scope).buildUpon().appendEncodedPath("reading/share")
+            .appendQueryParameter("text", text)
+            .appendQueryParameter("title", title)
+            .appendQueryParameter("from", "android")
+            .build().toString()
     }
 
     // ---------------------------------------------------------------- first launch
@@ -402,6 +421,14 @@ class MainActivity : Activity() {
                     }
                 }
                 view.loadDataWithBaseURL(webView?.url, html, "text/html", "utf-8", null)
+            }
+        }
+
+        /** Read later saved the shared link (or it was cancelled): back to the app that shared it. */
+        @JavascriptInterface
+        fun shareDone() {
+            runOnUiThread {
+                if (sharing) finish() else webView?.let { if (it.canGoBack()) it.goBack() }
             }
         }
 
