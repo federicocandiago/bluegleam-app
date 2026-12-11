@@ -9,7 +9,16 @@ Bluegleam instance in a native window. It is a twin of [kalban-app](https://gith
 - **System bars** take the colour of Bluegleam's own bar (the status bar its top, the navigation bar its bottom), so
   they follow the theme and light and dark mode; on other pages, the colour of the page.
 - **Links** inside the instance stay in the app. Anything else opens in the browser or the matching app.
-- File uploads, downloads with the session cookies, a back button that walks the page history, and predictive back.
+- File uploads, downloads with the session cookies, and the page history for back where there is no desktop.
+- **Back on the desktop** works on Bluegleam's windows, by the edge the gesture starts from (Android 14 and later
+  tell it): **from the left edge** the window in front is **minimized**, **from the right edge** it is **closed**
+  (as its ✕: unsaved changes ask first). Where Android doesn't say the edge — before Android 14, or with the three
+  buttons — back minimizes. Whatever is open over the desktop (a question, a menu, the Start menu, a panel) closes
+  first; with no window in sight, back goes back in the page's history, then out of the app as usual. The app asks
+  the page (`GleamShell.back(edge)` on Bluegleam 1.0.0 from December 2026; older instances keep the page history).
+- **Camera:** asked only the first time a page of the instance wants it (the Scanner), never at start; only the
+  camera, only for the instance's own pages. Said no for good, the Scanner offers photos instead, and a note tells
+  where Android turns it back on.
 - **Notifications** without Firebase: once the page gives the phone its token, Android asks the instance for news
   every quarter of an hour (WorkManager), even with the app closed.
 - **Print:** Bluegleam's «File › Print…» (Sheets, the text editor, Boards) hands the document to Android's print

@@ -22,6 +22,7 @@ import android.view.WindowInsetsController
 import android.view.inputmethod.EditorInfo
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.PermissionRequest
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -33,6 +34,8 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import android.window.BackEvent
+import android.window.OnBackAnimationCallback
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import java.net.URLDecoder
@@ -56,7 +59,8 @@ class MainActivity : Activity() {
     private var bottomColor = 0
 
     private var backCallback: Any? = null // OnBackInvokedCallback on API 33+
-    private var backRegistered = false
+    private var backEdge = "" // the edge the back gesture started from (API 34+): "left", "right", or "" unknown
+    private var cameraRequest: PermissionRequest? = null // a page waiting for Android's answer about the camera
     private var sharing = false // opened by «Share» from another app: only the page that saves the link, then back to it
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -224,6 +228,8 @@ class MainActivity : Activity() {
             download(url, userAgent, contentDisposition, mimeType)
         }
 
+        registerBack()
+
         // Keep the brand colour on screen until the first page paints.
         web.visibility = View.INVISIBLE
         if (state == null || web.restoreState(state) == null) web.loadUrl(start)
@@ -237,6 +243,12 @@ class MainActivity : Activity() {
         val prefix = s.path ?: "/"
         val path = uri.path ?: "/"
         return path.startsWith(prefix) || "$path/" == prefix
+    }
+
+    /** The same site as the instance (scheme, host, port): where a request for the camera may come from. */
+    private fun sameSite(uri: Uri): Boolean {
+        val s = scope ?: return false
+        return uri.scheme.equals(s.scheme, ignoreCase = true) && uri.host.equals(s.host, ignoreCase = true) && port(uri) == port(s)
     }
 
     private fun port(u: Uri) = when {
@@ -328,12 +340,32 @@ class MainActivity : Activity() {
             CookieManager.getInstance().flush()
         }
 
-        override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
-            updateBack()
-        }
     }
 
     private inner class Chrome : WebChromeClient() {
+        /**
+         * A page asks for the camera (the Scanner): only the instance's own pages, and only the camera (no app of
+         * Bluegleam uses the microphone). Android asks the person the first time a page wants it, never at start.
+         */
+        override fun onPermissionRequest(request: PermissionRequest) {
+            runOnUiThread {
+                val camera = PermissionRequest.RESOURCE_VIDEO_CAPTURE
+                if (camera !in request.resources || !sameSite(request.origin)) {
+                    request.deny()
+                } else if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                    request.grant(arrayOf(camera))
+                } else {
+                    cameraRequest?.deny()
+                    cameraRequest = request
+                    requestPermissions(arrayOf(Manifest.permission.CAMERA), REQUEST_CAMERA)
+                }
+            }
+        }
+
+        override fun onPermissionRequestCanceled(request: PermissionRequest) {
+            if (cameraRequest == request) cameraRequest = null
+        }
+
         override fun onShowFileChooser(
             view: WebView,
             callback: ValueCallback<Array<Uri>>,
@@ -372,6 +404,21 @@ class MainActivity : Activity() {
             else -> WebChromeClient.FileChooserParams.parseResult(resultCode, data)
         }
         callback.onReceiveValue(uris)
+    }
+
+    /** Android's answer about the camera, given to the page that asked (which offers its photos instead on a no). */
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != REQUEST_CAMERA) return
+        val request = cameraRequest ?: return
+        cameraRequest = null
+        if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+            request.grant(arrayOf(PermissionRequest.RESOURCE_VIDEO_CAPTURE))
+        } else {
+            request.deny()
+            // «Don't ask again» (or turned off in the settings): Android no longer asks, so say where it is turned on
+            if (!shouldShowRequestPermissionRationale(Manifest.permission.CAMERA)) Toast.makeText(this, R.string.camera_off, Toast.LENGTH_LONG).show()
+        }
     }
 
     // ---------------------------------------------------------------- bar colours
@@ -482,26 +529,63 @@ class MainActivity : Activity() {
 
     // ---------------------------------------------------------------- back, lifecycle
 
-    private fun updateBack() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
-        val wanted = webView?.canGoBack() == true
-        if (wanted == backRegistered) return
-        val callback = (backCallback as? OnBackInvokedCallback)
-            ?: OnBackInvokedCallback { webView?.goBack() }.also { backCallback = it }
-        if (wanted) {
-            onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback)
+    /**
+     * Back, from Android 13 on: always ours while the web app shows, so that Bluegleam's desktop can use it. From
+     * Android 14 the gesture says the edge it started from (onBackStarted): kept for back().
+     */
+    private fun registerBack() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || backCallback != null) return
+        val callback: OnBackInvokedCallback = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            object : OnBackAnimationCallback {
+                override fun onBackStarted(backEvent: BackEvent) {
+                    backEdge = when (backEvent.swipeEdge) {
+                        BackEvent.EDGE_LEFT -> "left"
+                        BackEvent.EDGE_RIGHT -> "right"
+                        else -> ""
+                    }
+                }
+
+                override fun onBackCancelled() {
+                    backEdge = ""
+                }
+
+                override fun onBackInvoked() {
+                    val edge = backEdge
+                    backEdge = ""
+                    back(edge)
+                }
+            }
         } else {
-            onBackInvokedDispatcher.unregisterOnBackInvokedCallback(callback)
+            OnBackInvokedCallback { back("") }
         }
-        backRegistered = wanted
+        onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback)
+        backCallback = callback
+    }
+
+    /**
+     * Back on Bluegleam's desktop acts on its windows (GleamShell.back): from the left edge of the screen the window
+     * in front is minimized, from the right edge it is closed; when Android doesn't say the edge (before Android 14,
+     * or with the three buttons) it is minimized. What is open over the desktop (a question, a menu, the Start menu)
+     * closes first. Nothing of that, or another page: back in the page's history, then out of the app as usual.
+     */
+    private fun back(edge: String) {
+        val web = webView ?: return
+        val side = if (edge == "left" || edge == "right") edge else ""
+        web.evaluateJavascript(
+            "(function(){try{return !!(window.GleamShell&&GleamShell.back&&GleamShell.back('$side'))}catch(e){return false}})()",
+        ) { handled ->
+            if (handled == "true") return@evaluateJavascript
+            when {
+                web.canGoBack() -> web.goBack()
+                sharing -> finish()
+                else -> moveTaskToBack(true)
+            }
+        }
     }
 
     @Deprecated("Used only below Android 13")
     override fun onBackPressed() {
-        val web = webView
-        if (web != null && web.canGoBack()) {
-            web.goBack()
-        } else {
+        if (webView != null) back("") else {
             @Suppress("DEPRECATION")
             super.onBackPressed()
         }
@@ -561,6 +645,7 @@ class MainActivity : Activity() {
         private const val KEY_SCOPE = "scope_url"
         private const val REQUEST_FILES = 1001
         private const val REQUEST_NOTIFICATIONS = 1002
+        private const val REQUEST_CAMERA = 1003
         private const val ERROR_TEXT = 0xFFFFE1E1.toInt()
 
         private val RGB = Regex("""rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:\s*[,/]\s*([\d.]+%?))?\s*\)""")
