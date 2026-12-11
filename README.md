@@ -14,8 +14,11 @@ Bluegleam instance in a native window. It is a twin of [kalban-app](https://gith
   tell it): **from the left edge** the window in front is **minimized**, **from the right edge** it is **closed**
   (as its ✕: unsaved changes ask first). Where Android doesn't say the edge — before Android 14, or with the three
   buttons — back minimizes. Whatever is open over the desktop (a question, a menu, the Start menu, a panel) closes
-  first; with no window in sight, back goes back in the page's history, then out of the app as usual. The app asks
-  the page (`GleamShell.back(edge)` on Bluegleam 1.0.0 from December 2026; older instances keep the page history).
+  first. With no window in sight, the left edge does nothing and the right edge reloads the desktop (not while a
+  minimized window has unsaved changes): on the desktop, back never leaves the app — the Home gesture does.
+  The app only passes the gesture and its edge to the page (`GleamShell.back(edge)`, Bluegleam 1.0.0 from
+  December 2026), which decides: a new behaviour comes with Bluegleam, without a new app. Away from the desktop
+  (another page), or with an older Bluegleam, back walks the page history, then leaves the app as usual.
 - **Camera:** asked only the first time a page of the instance wants it (the Scanner), never at start; only the
   camera, only for the instance's own pages. Said no for good, the Scanner offers photos instead, and a note tells
   where Android turns it back on.
